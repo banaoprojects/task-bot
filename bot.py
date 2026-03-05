@@ -1,7 +1,9 @@
 import logging
 import os
+import threading
 
 from dotenv import load_dotenv
+from flask import Flask
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
     Application,
@@ -25,15 +27,26 @@ logger = logging.getLogger(__name__)
 
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 ALLOWED_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
+PORT = int(os.getenv("PORT", 8080))
 
+# ── Flask keep-alive ───────────────────────────────────────────────────────────
+flask_app = Flask(__name__)
+
+@flask_app.route("/")
+def health():
+    return "Task bot is running", 200
+
+def run_flask():
+    flask_app.run(host="0.0.0.0", port=PORT)
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
 
 def is_allowed(update: Update) -> bool:
-    """Only respond to messages from the authorised chat."""
     return str(update.effective_chat.id) == ALLOWED_CHAT_ID
 
 
 def build_task_list_message(tasks: list):
-    """Return (text, reply_markup) for the current task list."""
     lines = ["📋 *Your Tasks:*\n"]
     keyboard = []
     for i, task in enumerate(tasks, 1):
@@ -41,7 +54,6 @@ def build_task_list_message(tasks: list):
         lines.append(f"{i}. {label}")
         btn_label = f"✅ {label[:35]}…" if len(label) > 35 else f"✅ {label}"
         keyboard.append([InlineKeyboardButton(btn_label, callback_data=f"done_{task['id']}")])
-
     return "\n".join(lines), InlineKeyboardMarkup(keyboard)
 
 
@@ -125,6 +137,9 @@ async def handle_done(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 def main():
+    # Run Flask in a background thread so Render sees an open port
+    threading.Thread(target=run_flask, daemon=True).start()
+
     app = Application.builder().token(BOT_TOKEN).build()
 
     app.add_handler(CommandHandler("start", cmd_start))
